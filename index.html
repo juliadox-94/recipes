@@ -240,37 +240,29 @@
       }
     };
 
-    var CATEGORY_LABELS = {
-      'soup': { Polish: 'Zupa', English: 'Soup', French: 'Soupe' },
-      'soups': { Polish: 'Zupy', English: 'Soups', French: 'Soupes' },
-      'ramen': { Polish: 'Ramen', English: 'Ramen', French: 'Ramen' },
-      'main': { Polish: 'Danie główne', English: 'Main', French: 'Plat principal' },
-      'main course': { Polish: 'Danie główne', English: 'Main Course', French: 'Plat principal' },
-      'main dish': { Polish: 'Danie główne', English: 'Main Dish', French: 'Plat principal' },
-      'appetizer': { Polish: 'Przystawka', English: 'Appetizer', French: 'Entrée' },
-      'starter': { Polish: 'Przystawka', English: 'Starter', French: 'Entrée' },
-      'salad': { Polish: 'Sałatka', English: 'Salad', French: 'Salade' },
-      'dessert': { Polish: 'Deser', English: 'Dessert', French: 'Dessert' },
-      'breakfast': { Polish: 'Śniadanie', English: 'Breakfast', French: 'Petit-déjeuner' },
-      'snack': { Polish: 'Przekąska', English: 'Snack', French: 'En-cas' },
-      'drink': { Polish: 'Napój', English: 'Drink', French: 'Boisson' },
-      'beverage': { Polish: 'Napój', English: 'Beverage', French: 'Boisson' },
-      'side': { Polish: 'Dodatek', English: 'Side', French: 'Accompagnement' },
-      'side dish': { Polish: 'Dodatek', English: 'Side Dish', French: 'Accompagnement' },
-      'baking': { Polish: 'Wypieki', English: 'Baking', French: 'Pâtisserie' }
-    };
+    // Filled from the API: { soup: {Polish:'Zupy', English:'Soups', French:'Soupes'}, ... }
+    var categoriesMap = {};
 
-    function getCategoryLabel(rawCat, lang) {
-      if (!rawCat) return '';
-      var key = String(rawCat).trim().toLowerCase();
-      if (CATEGORY_LABELS[key] && CATEGORY_LABELS[key][lang]) {
-        return CATEGORY_LABELS[key][lang];
+    // Label of a category in the current language.
+    // Preferred source: the recipe's own translated label from the API.
+    function getCategoryLabel(r, lang) {
+      var c = (r.languages && r.languages[lang]) || {};
+      if (c.category) return c.category;
+      var m = categoriesMap[r.category];
+      return (m && m[lang]) || r.category || '';
+    }
+
+    function getCategoryLabelByKey(key, lang) {
+      var m = categoriesMap[key];
+      if (m && m[lang]) return m[lang];
+      for (var i = 0; i < allRecipes.length; i++) {
+        if (allRecipes[i].category === key) return getCategoryLabel(allRecipes[i], lang);
       }
-      return rawCat;
+      return key;
     }
 
     function escapeHtml(str) {
-      return String(str || '')
+      return String(str == null ? '' : str)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
@@ -283,6 +275,7 @@
 
     var allRecipes = [];
     var currentLang = localStorage.getItem('recipeLang') || 'Polish';
+    if (!UI_TEXT[currentLang]) currentLang = 'Polish';
     var selectedRecipeId = null;
 
     document.querySelectorAll('.lang-btn').forEach(function(btn) {
@@ -330,6 +323,7 @@
         .then(function(res) { return res.json(); })
         .then(function(data) {
           allRecipes = data.recipes || [];
+          categoriesMap = data.categories || {};
           populateCategories();
           renderList();
         })
@@ -344,7 +338,13 @@
       var select = document.getElementById('category-filter');
       var previousValue = select.value;
       var t = UI_TEXT[currentLang] || UI_TEXT.Polish;
-      var categories = Array.from(new Set(allRecipes.map(function(r) { return r.category; }).filter(Boolean)));
+
+      // only categories that actually have recipes, in the order defined in the script
+      var used = {};
+      allRecipes.forEach(function(r) { if (r.category) used[r.category] = true; });
+      var order = Object.keys(categoriesMap);
+      var keys = order.filter(function(k) { return used[k]; });
+      Object.keys(used).forEach(function(k) { if (keys.indexOf(k) === -1) keys.push(k); });
 
       select.innerHTML = '';
       var defaultOpt = document.createElement('option');
@@ -352,14 +352,21 @@
       defaultOpt.textContent = t.allCats;
       select.appendChild(defaultOpt);
 
-      categories.forEach(function(cat) {
+      keys.forEach(function(key) {
         var opt = document.createElement('option');
-        opt.value = cat;
-        opt.textContent = getCategoryLabel(cat, currentLang);
+        opt.value = key;
+        opt.textContent = getCategoryLabelByKey(key, currentLang);
         select.appendChild(opt);
       });
 
       select.value = previousValue;
+    }
+
+    function metaLine(r, c, t) {
+      var time = c.time || '-';
+      var servings = c.servings || '-';
+      return '⏱ ' + escapeHtml(t.time) + ': ' + escapeHtml(time) +
+        ' &nbsp;•&nbsp; 🍽 ' + escapeHtml(t.servings) + ': ' + escapeHtml(servings);
     }
 
     function renderList() {
@@ -388,14 +395,14 @@
 
       grid.innerHTML = filtered.map(function(r) {
         var c = r.languages[currentLang] || {};
-        var catLabel = getCategoryLabel(r.category, currentLang);
+        var catLabel = getCategoryLabel(r, currentLang);
         return '<div class="card" onclick="renderDetail(' + r.id + ')">' +
           '<div>' +
             (catLabel ? '<span class="badge">' + escapeHtml(catLabel) + '</span>' : '') +
             '<h2>' + formatInlineFormatting(c.title || '') + '</h2>' +
           '</div>' +
           '<div>' +
-            '<div class="meta">⏱ ' + escapeHtml(t.time) + ': ' + escapeHtml(r.time || '-') + ' &nbsp;•&nbsp; 🍽 ' + escapeHtml(t.servings) + ': ' + escapeHtml(r.servings || '-') + '</div>' +
+            '<div class="meta">' + metaLine(r, c, t) + '</div>' +
             (r.nutrition ? '<div class="nutrition-pill">📊 ' + escapeHtml(t.nutrition) + ': ' + escapeHtml(r.nutrition) + '</div>' : '') +
           '</div>' +
         '</div>';
@@ -409,7 +416,7 @@
 
       var c = r.languages[currentLang] || {};
       var t = UI_TEXT[currentLang] || UI_TEXT.Polish;
-      var catLabel = getCategoryLabel(r.category, currentLang);
+      var catLabel = getCategoryLabel(r, currentLang);
 
       var rawIngLines = (c.ingredients || '')
         .split(/\r?\n/)
@@ -442,7 +449,7 @@
         '<div class="detail">' +
           (catLabel ? '<span class="badge">' + escapeHtml(catLabel) + '</span>' : '') +
           '<h1>' + formatInlineFormatting(c.title || '') + '</h1>' +
-          '<div class="meta">⏱ ' + escapeHtml(t.time) + ': ' + escapeHtml(r.time || '-') + ' &nbsp;•&nbsp; 🍽 ' + escapeHtml(t.servings) + ': ' + escapeHtml(r.servings || '-') + '</div>' +
+          '<div class="meta">' + metaLine(r, c, t) + '</div>' +
           (r.nutrition ? '<div class="nutrition-pill" style="display:inline-block;margin-top:0.75rem;">📊 ' + escapeHtml(t.nutrition) + ': ' + escapeHtml(r.nutrition) + '</div>' : '') +
           '<div class="detail-grid">' +
             '<div class="ingredients-box">' +
